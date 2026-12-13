@@ -1,0 +1,29 @@
+name: Render video
+on: workflow_dispatch
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unpack project
+        run: unzip -q render-pack.zip -d studio
+      - name: System libraries and ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libasound2t64 libpango-1.0-0 libcairo2
+      - name: Install packages
+        working-directory: studio
+        run: npm install --no-audit --no-fund && npm install zod@4.6.7 --save-exact --no-audit --no-fund
+      - name: Get browser
+        working-directory: studio
+        run: npx remotion browser ensure
+      - name: Render
+        working-directory: studio
+        run: npx remotion render src/index.ts Final out/midnight-bakery.mp4 --props=projects/midnight-bakery/final.json --gl=swangle --crf=18 --concurrency=4 --timeout=240000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: midnight-bakery-video
+          path: studio/out/midnight-bakery.mp4
+          retention-days: 7
