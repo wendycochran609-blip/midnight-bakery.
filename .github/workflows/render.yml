@@ -1,59 +1,31 @@
 name: Render video
 on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
 jobs:
-  chunk:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Unpack project
-        run: unzip -q render-pack.zip -d studio
-      - name: System libraries
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libasound2t64 libpango-1.0-0 libcairo2
-      - name: Install packages
-        working-directory: studio
-        run: npm install --no-audit --no-fund && npm install zod@4.6.7 --save-exact --no-audit --no-fund
-      - name: Get browser
-        working-directory: studio
-        run: npx remotion browser ensure
-      - name: Render this part
-        working-directory: studio
-        run: |
-          START=$(( ${{ matrix.part }} * 261 ))
-          END=$(( START + 260 ))
-          if [ $END -gt 4169 ]; then END=4169; fi
-          mkdir -p out
-          NAME=$(printf %02d ${{ matrix.part }})
-          npx remotion render src/index.ts Final out/part-$NAME.mp4 --props=projects/midnight-bakery/final.json --gl=swangle --crf=18 --concurrency=4 --timeout=240000 --muted --frames=$START-$END
-      - uses: actions/upload-artifact@v4
-        with:
-          name: part-${{ matrix.part }}
-          path: studio/out/part-*.mp4
-          retention-days: 3
   join:
-    needs: chunk
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Unpack project for the sound
         run: unzip -q render-pack.zip -d studio
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: part-*
-          merge-multiple: true
-          path: parts
+      - name: Download the 16 pieces from run 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          RUN=$(gh run list --workflow render.yml --limit 30 --json databaseId,number --jq '.[] | select(.number==3) | .databaseId')
+          echo "Run id: $RUN"
+          gh run download $RUN --pattern 'part-*' --dir parts
+          find parts -name '*.mp4' | sort
       - name: Join and add sound
         run: |
-          cd parts
-          for f in $(ls part-*.mp4 | sort); do echo "file '$f'" >> list.txt; done
-          ffmpeg -y -f concat -safe 0 -i list.txt -i ../studio/public/audio/midnight-bakery.mp3 -c:v copy -c:a aac -b:a 192k ../midnight-bakery.mp4
+          find parts -name 'part-*.mp4' | sort | sed "s#^#file '$PWD/#; s#\$#'#" > list.txt
+          cat list.txt
+          ffmpeg -y -f concat -safe 0 -i list.txt -i studio/public/audio/midnight-bakery.mp3 -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -movflags +faststart midnight-bakery.mp4
       - uses: actions/upload-artifact@v4
         with:
           name: midnight-bakery-video
